@@ -9,11 +9,31 @@ Times are Apple-silicon timings (`--cpus=N`), not Cortex-A53: use them to compar
 | config | idle MB | load peak MB | peak MB, 4.5 s clip | peak MB, 10.7 s clip | load s | transcribe s (4.5 / 10.7 s clip) | local-accept (all / excl. latam) | WER |
 |---|---|---|---|---|---|---|---|---|
 | gigaspeech zipformer int8 (shipped binary) | 257 | 259 | 270 | 328 | 1.0 | 0.06 / 0.10 | 40% / 48% | 63.8% |
-| same + `MIRA_ASR_MALLOC_TRIM=1 MIRA_ASR_MMAP_THRESHOLD=65536` | **142** | 235 | 177 | 213 | 1.0 | 0.06 / 0.10 | same (decode path unchanged) | same |
+| same + `MIRA_ASR_MALLOC_TRIM=1 MIRA_ASR_MMAP_THRESHOLD=65536` (T-238, exp build) | **142** | 235 | 177 | 213 | 1.0 | 0.06 / 0.10 | same (decode path unchanged) | same |
 | zipformer-small-en (LibriSpeech, enc int8 26 MB) | 129 | 131 | 148 | 184 | 0.5 | 0.05 / 0.08 | 19% / 23% | 83.6% |
 | same + trim + mmap threshold | **83** | 124 | 110 | 139 | 0.5 | 0.05 / 0.09 | same | same |
 | moonshine-tiny-en v2 quantized (.ort, enc 13 MB + dec 30 MB) | 122 | 150 | 123 | 151 (clip fails, see below) | 0.25 | 0.06 / 0.05 (empty result) | 28% / 33% | 83.3% |
 | same + trim + mmap threshold | **84** | 131 | 91 | 106 (clip fails) | 0.27 | 0.07 / 0.07 (empty result) | same | same |
+
+### Default since T-242
+
+`malloc_trim(0)` after model load and after each decoded transcript, and `mallopt(M_MMAP_THRESHOLD, 65536)` before the
+recognizer is created, are compiled into `sherpa_asr_server`. It reads no environment variables, so the shipped sidecar
+behaves the same whatever starts it. The `MIRA_ASR_*` knobs exist only in the experiment build (`-DMIRA_ASR_EXP`, set by
+`build_exp_server.sh` alone), which also writes `trim=` and `mmap_threshold=` on its stderr "loading" line:
+
+- `sherpa_asr_server_default`: the production configuration, no `-D`.
+- `sherpa_asr_server_exp`: with no env it equals the default. For an untuned row pass
+  `-e MIRA_ASR_MALLOC_TRIM=0 -e MIRA_ASR_MMAP_THRESHOLD=0` (`UNTUNED` in `run_matrix.sh`); `0` for the threshold means no `mallopt`.
+  Moonshine needs the exp build with `-e MIRA_ASR_MODEL=moonshine_v2`.
+
+| config | idle MB | load peak MB | peak MB, 4.5 s clip | peak MB, 10.7 s clip | load s | transcribe s (4.5 / 10.7 s clip) |
+|---|---|---|---|---|---|---|
+| `giga_shipped_t4`: bundle `bin/sherpa_asr_server` (untrimmed) | 259 | 261 | 272 | 330 | 1.05 | 0.06 / 0.10 |
+| `giga_default_t4`: `sherpa_asr_server_default` | **143** | 235 | 177 | 213 | 0.96 | 0.07 / 0.13 |
+
+Transcripts of both clips, first and repeat pass, are byte-identical between the two binaries. Same container, 4 cpus,
+`EnableCpuMemArena=0`. Peaks after a repeat pass were 175 / 218 MB (default) and 300 / 338 MB (shipped).
 
 "Idle" is VmRSS two seconds after READY. "Peak" is VmHWM reset (`/proc/PID/clear_refs`=5) just before the transcribe.
 Swap was 0 everywhere. Raw rows, all thread counts: `run_matrix.sh` output.
@@ -81,7 +101,7 @@ chmod +x $S/bundle/bin/* $S/bundle/lib/ld-linux-aarch64.so.1
 R=https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models; mkdir -p $S/models
 for m in sherpa-onnx-zipformer-small-en-2023-06-26:zip-small sherpa-onnx-moonshine-tiny-en-quantized-2026-02-27:moonshine-tiny; do
   mkdir -p $S/models/x && curl -fsSL $R/${m%%:*}.tar.bz2 | tar -xj -C $S/models/x && mv $S/models/x/${m%%:*} $S/models/${m##*:}; done
-# 3. server with the MIRA_ASR_* options, and the profiling clips
+# 3. server builds (sherpa_asr_server_default, and sherpa_asr_server_exp with the MIRA_ASR_* env knobs), and the profiling clips
 eval/profile/build_exp_server.sh $S/bundle $S/build; eval/profile/gen_profile_clips.sh $S/clips
 # 4. memory/latency rows
 BUNDLE=$S/bundle MODELS=$S/models BUILD=$S/build CLIPS=$S/clips OUT=$S/results.txt eval/profile/run_matrix.sh
@@ -97,7 +117,7 @@ docker run --rm --platform linux/arm64 -v $PWD/eval:/eval mira-asr-eval python /
 export BUNDLE=$S/bundle MODELS=$S/models BUILD=$S/build; Z=/usr/share/mira/voice/zipformer/sherpa-onnx-zipformer-gigaspeech-2023-12-12
 eval/profile/docker_run.sh transcribe giga_greedy -- /opt/mira/bin/sherpa_asr_server $Z/encoder-epoch-30-avg-1.int8.onnx \
   $Z/decoder-epoch-30-avg-1.int8.onnx $Z/joiner-epoch-30-avg-1.int8.onnx $Z/tokens.txt 4 greedy_search
-eval/profile/docker_run.sh transcribe zipsmall_greedy -- /opt/mira/exp/sherpa_asr_server_exp /models/zip-small/encoder-epoch-99-avg-1.int8.onnx \
+eval/profile/docker_run.sh transcribe zipsmall_greedy -e MIRA_ASR_MALLOC_TRIM=0 -e MIRA_ASR_MMAP_THRESHOLD=0 -- /opt/mira/exp/sherpa_asr_server_exp /models/zip-small/encoder-epoch-99-avg-1.int8.onnx \
   /models/zip-small/decoder-epoch-99-avg-1.int8.onnx /models/zip-small/joiner-epoch-99-avg-1.int8.onnx /models/zip-small/tokens.txt 4 greedy_search
 eval/profile/docker_run.sh transcribe moonshine -e MIRA_ASR_MODEL=moonshine_v2 -- /opt/mira/exp/sherpa_asr_server_exp \
   /models/moonshine-tiny/encoder_model.ort /models/moonshine-tiny/decoder_model_merged.ort - /models/moonshine-tiny/tokens.txt 4 greedy_search
@@ -107,11 +127,11 @@ python3 -I eval/profile/wer.py eval/transcripts_<tag>.tsv
 
 ## Daemon impact (`mira-daemon/daemon/voice_sherpa.go`)
 
-- Trim / mmap threshold: none if made the C default (one-line change in `sherpa_asr_server.c`); otherwise the daemon must
-  set `cmd.Env`, which it does not today (it inherits the daemon's environment).
+- Trim / mmap threshold: none, compiled into `sherpa_asr_server` (T-242); the sidecar needs rebuilding and re-uploading to the bundle.
 - zipformer-small: none. The daemon globs `encoder*int8.onnx`, `decoder*int8.onnx`, `joiner*int8.onnx`, `tokens.txt` in the
   model dir, and the small model uses those names; only the model dir and the HF bundle change.
 - Moonshine: yes. Different files (`encoder_model.ort`, `decoder_model_merged.ort`, no joiner), different argv, and
-  `MIRA_ASR_MODEL=moonshine_v2` in the environment (or a flag), plus a decision on clips over ~9 s.
+  a moonshine-capable sidecar (only the `-DMIRA_ASR_EXP` build selects it, via `MIRA_ASR_MODEL=moonshine_v2`; production
+  has no such switch, so this needs a new flag or argv), plus a decision on clips over ~9 s.
 - ONNX weight mmap / no prepack: needs a patched sherpa-onnx (it loads from bytes and exposes no session config entries
   beyond ort.conf's `EnableCpuMemArena` / `EnableMemPattern`); a build-pipeline change, not a daemon change.

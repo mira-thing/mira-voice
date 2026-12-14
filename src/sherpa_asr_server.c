@@ -11,12 +11,16 @@
 // disables ort's cpu arena, which otherwise keeps the longest clips activations (~80MB) forever
 #define ORT_CONF "/usr/share/mira/voice/zipformer/ort.conf"
 
-// opt-in env knobs, all off by default: MIRA_ASR_MODEL=moonshine_v2, MIRA_ASR_ORT_CONF, MIRA_ASR_MMAP_THRESHOLD,
-// MIRA_ASR_MALLOC_TRIM (malloc_trim after load and each transcript); see eval/profile/README.md
+// keeps freed model-load blocks out of brk, where glibc would hold them resident: idle RSS 257 -> 142 MB (eval/profile/README.md)
+#define ASR_MMAP_THRESHOLD 65536
+
+#ifdef MIRA_ASR_EXP
+// profiling-only env knobs, compiled in with -DMIRA_ASR_EXP (never the shipped build); see eval/profile/README.md
 static long env_long(const char *name, long def) {
   const char *v = getenv(name);
   return (v != NULL && *v != '\0') ? atol(v) : def;
 }
+#endif
 
 int main(int argc, char **argv) {
   if (argc < 5) {
@@ -39,12 +43,14 @@ int main(int argc, char **argv) {
   memset(&config, 0, sizeof(config));
   config.feat_config.sample_rate = 16000;
   config.feat_config.feature_dim = 80;
+#ifdef MIRA_ASR_EXP
   const char *model = getenv("MIRA_ASR_MODEL");
-  int moonshine = model != NULL && strcmp(model, "moonshine_v2") == 0;
-  if (moonshine) {
+  if (model != NULL && strcmp(model, "moonshine_v2") == 0) {
     config.model_config.moonshine.encoder = encoder;
     config.model_config.moonshine.merged_decoder = decoder;
-  } else {
+  } else
+#endif
+  {
     config.model_config.transducer.encoder = encoder;
     config.model_config.transducer.decoder = decoder;
     config.model_config.transducer.joiner = joiner;
@@ -52,21 +58,34 @@ int main(int argc, char **argv) {
   config.model_config.tokens = tokens;
   config.model_config.num_threads = num_threads;
 
+#ifdef MIRA_ASR_EXP
   const char *ort_conf = getenv("MIRA_ASR_ORT_CONF");
   if (ort_conf == NULL || *ort_conf == '\0') ort_conf = ORT_CONF;
   char provider[512];
   snprintf(provider, sizeof(provider), "cpu:%s", ort_conf);
   config.model_config.provider = access(ort_conf, R_OK) == 0 ? provider : "cpu";
+#else
+  config.model_config.provider = access(ORT_CONF, R_OK) == 0 ? "cpu:" ORT_CONF : "cpu";
+#endif
 
-  long mmap_threshold = env_long("MIRA_ASR_MMAP_THRESHOLD", 0);
-  if (mmap_threshold > 0) mallopt(M_MMAP_THRESHOLD, (int)mmap_threshold);
-  int trim = env_long("MIRA_ASR_MALLOC_TRIM", 0) != 0;
+  long mmap_threshold = ASR_MMAP_THRESHOLD;
+  int trim = 1;
+#ifdef MIRA_ASR_EXP
+  mmap_threshold = env_long("MIRA_ASR_MMAP_THRESHOLD", ASR_MMAP_THRESHOLD);
+  trim = env_long("MIRA_ASR_MALLOC_TRIM", 1) != 0;
+#endif
+  if (mmap_threshold > 0 && mallopt(M_MMAP_THRESHOLD, (int)mmap_threshold) == 0)
+    fprintf(stderr, "sherpa_asr_server: mallopt(M_MMAP_THRESHOLD) failed, continuing\n");
   config.model_config.debug = 0;
   config.decoding_method = method;
   config.max_active_paths = 4;
 
-  fprintf(stderr, "sherpa_asr_server: loading %s (threads=%d, method=%s, provider=%s)...\n", encoder,
-          num_threads, method, config.model_config.provider);
+  fprintf(stderr, "sherpa_asr_server: loading %s (threads=%d, method=%s, provider=%s", encoder, num_threads,
+          method, config.model_config.provider);
+#ifdef MIRA_ASR_EXP
+  fprintf(stderr, ", trim=%d mmap_threshold=%ld", trim, mmap_threshold);
+#endif
+  fprintf(stderr, ")...\n");
   const SherpaOnnxOfflineRecognizer *rec = SherpaOnnxCreateOfflineRecognizer(&config);
   if (rec == NULL) {
     fprintf(stderr, "sherpa_asr_server: failed to create recognizer\n");

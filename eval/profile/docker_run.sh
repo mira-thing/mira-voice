@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # run the ASR sidecar profiler or the clip transcriber in a linux/arm64 container, via the bundle's own loader
-# usage: BUNDLE=<fetched bundle dir> MODELS=<candidate models dir> BUILD=<dir with sherpa_asr_server_exp> \
+# usage: BUNDLE=<fetched bundle dir> MODELS=<candidate models dir> BUILD=<dir with sherpa_asr_server_{default,exp}> \
 #        docker_run.sh profile <cpus> <label> <ort.conf text> [-e VAR=val ...] -- <server argv...>
 #        docker_run.sh transcribe <tag> [-e VAR=val ...] -- <server argv...>
 # BUNDLE needs bin/ lib/ zipformer/ (fetch-artifacts.sh output, or the HF files by curl); server paths use the in-container

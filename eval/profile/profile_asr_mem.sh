@@ -31,7 +31,7 @@ done
 for c in "${clips[@]}"; do
   echo 5 >"/proc/$pid/clear_refs"
   s=$(now); echo "$c" >&3; read -r txt <&4; e=$(now); sleep 0.5   # let any post-transcript malloc_trim finish before sampling
-  row "repeat:$(basename "$c")" ",transcribe_s=$(awk "BEGIN{printf \"%.2f\", $e-$s}")"
+  row "repeat:$(basename "$c")" ",transcribe_s=$(awk "BEGIN{printf \"%.2f\", $e-$s}"),text=\"$txt\""
 done
 exec 3>&-
 wait "$pid" 2>/dev/null || true
