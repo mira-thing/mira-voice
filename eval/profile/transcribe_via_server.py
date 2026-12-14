@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+# transcribe every eval clip through the real sherpa_asr_server (same decode path as the device)
+# usage: transcribe_via_server.py <tag> <server argv...>   -> eval/transcripts_<tag>.tsv, same format as host_transcribe_zipformer.py
+import glob
+import os
+import subprocess
+import sys
+import time
+
+EVAL = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+tag, argv = sys.argv[1], sys.argv[2:]
+p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+assert p.stdout.readline().strip() == "READY"
+clips = sorted(glob.glob(f"{EVAL}/clips/**/*.wav", recursive=True))
+t0 = time.time()
+with open(f"{EVAL}/transcripts_{tag}.tsv", "w") as out:
+    for c in clips:
+        p.stdin.write(c + "\n")
+        p.stdin.flush()
+        out.write(f"{os.path.relpath(c, EVAL)}\t{p.stdout.readline().strip()}\n")
+print(f"{tag}: {len(clips)} clips in {time.time() - t0:.1f}s -> transcripts_{tag}.tsv")
+p.stdin.close()
+p.wait()

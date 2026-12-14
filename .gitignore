@@ -13,3 +13,4 @@ __pycache__/
 /eval/transcripts_*.tsv
 /eval/*.out
 /eval/assets/
+/eval/raw_tts/

@@ -1,5 +1,6 @@
 // persistent on-device ASR sidecar
 
+#include <malloc.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,6 +10,13 @@
 
 // disables ort's cpu arena, which otherwise keeps the longest clips activations (~80MB) forever
 #define ORT_CONF "/usr/share/mira/voice/zipformer/ort.conf"
+
+// opt-in env knobs, all off by default: MIRA_ASR_MODEL=moonshine_v2, MIRA_ASR_ORT_CONF, MIRA_ASR_MMAP_THRESHOLD,
+// MIRA_ASR_MALLOC_TRIM (malloc_trim after load and each transcript); see eval/profile/README.md
+static long env_long(const char *name, long def) {
+  const char *v = getenv(name);
+  return (v != NULL && *v != '\0') ? atol(v) : def;
+}
 
 int main(int argc, char **argv) {
   if (argc < 5) {
@@ -31,12 +39,28 @@ int main(int argc, char **argv) {
   memset(&config, 0, sizeof(config));
   config.feat_config.sample_rate = 16000;
   config.feat_config.feature_dim = 80;
-  config.model_config.transducer.encoder = encoder;
-  config.model_config.transducer.decoder = decoder;
-  config.model_config.transducer.joiner = joiner;
+  const char *model = getenv("MIRA_ASR_MODEL");
+  int moonshine = model != NULL && strcmp(model, "moonshine_v2") == 0;
+  if (moonshine) {
+    config.model_config.moonshine.encoder = encoder;
+    config.model_config.moonshine.merged_decoder = decoder;
+  } else {
+    config.model_config.transducer.encoder = encoder;
+    config.model_config.transducer.decoder = decoder;
+    config.model_config.transducer.joiner = joiner;
+  }
   config.model_config.tokens = tokens;
   config.model_config.num_threads = num_threads;
-  config.model_config.provider = access(ORT_CONF, R_OK) == 0 ? "cpu:" ORT_CONF : "cpu";
+
+  const char *ort_conf = getenv("MIRA_ASR_ORT_CONF");
+  if (ort_conf == NULL || *ort_conf == '\0') ort_conf = ORT_CONF;
+  char provider[512];
+  snprintf(provider, sizeof(provider), "cpu:%s", ort_conf);
+  config.model_config.provider = access(ort_conf, R_OK) == 0 ? provider : "cpu";
+
+  long mmap_threshold = env_long("MIRA_ASR_MMAP_THRESHOLD", 0);
+  if (mmap_threshold > 0) mallopt(M_MMAP_THRESHOLD, (int)mmap_threshold);
+  int trim = env_long("MIRA_ASR_MALLOC_TRIM", 0) != 0;
   config.model_config.debug = 0;
   config.decoding_method = method;
   config.max_active_paths = 4;
@@ -48,6 +72,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "sherpa_asr_server: failed to create recognizer\n");
     return 3;
   }
+  if (trim) malloc_trim(0);
   fprintf(stderr, "sherpa_asr_server: model loaded, ready\n");
   printf("READY\n");
   fflush(stdout);
@@ -84,6 +109,7 @@ int main(int argc, char **argv) {
     SherpaOnnxDestroyOfflineRecognizerResult(res);
     SherpaOnnxDestroyOfflineStream(stream);
     SherpaOnnxFreeWave(wave);
+    if (trim) malloc_trim(0);
   }
 
   SherpaOnnxDestroyOfflineRecognizer(rec);
