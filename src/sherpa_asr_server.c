@@ -1,5 +1,7 @@
 // persistent on-device ASR sidecar
 
+#include <errno.h>
+#include <limits.h>
 #include <malloc.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,6 +21,20 @@
 static long env_long(const char *name, long def) {
   const char *v = getenv(name);
   return (v != NULL && *v != '\0') ? atol(v) : def;
+}
+
+// mallopt takes an int: reject anything outside 0..INT_MAX (or non-numeric) and use the default
+static long env_threshold(const char *name, long def) {
+  const char *v = getenv(name);
+  if (v == NULL || *v == '\0') return def;
+  char *end;
+  errno = 0;
+  long n = strtol(v, &end, 10);
+  if (errno != 0 || *end != '\0' || n < 0 || n > INT_MAX) {
+    fprintf(stderr, "sherpa_asr_server: %s=%s out of range 0..%d, using %ld\n", name, v, INT_MAX, def);
+    return def;
+  }
+  return n;
 }
 #endif
 
@@ -71,7 +87,7 @@ int main(int argc, char **argv) {
   long mmap_threshold = ASR_MMAP_THRESHOLD;
   int trim = 1;
 #ifdef MIRA_ASR_EXP
-  mmap_threshold = env_long("MIRA_ASR_MMAP_THRESHOLD", ASR_MMAP_THRESHOLD);
+  mmap_threshold = env_threshold("MIRA_ASR_MMAP_THRESHOLD", ASR_MMAP_THRESHOLD);
   trim = env_long("MIRA_ASR_MALLOC_TRIM", 1) != 0;
 #endif
   if (mmap_threshold > 0 && mallopt(M_MMAP_THRESHOLD, (int)mmap_threshold) == 0)

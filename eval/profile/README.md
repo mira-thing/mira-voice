@@ -119,7 +119,7 @@ eval/profile/docker_run.sh transcribe giga_greedy -- /opt/mira/bin/sherpa_asr_se
   $Z/decoder-epoch-30-avg-1.int8.onnx $Z/joiner-epoch-30-avg-1.int8.onnx $Z/tokens.txt 4 greedy_search
 eval/profile/docker_run.sh transcribe zipsmall_greedy -e MIRA_ASR_MALLOC_TRIM=0 -e MIRA_ASR_MMAP_THRESHOLD=0 -- /opt/mira/exp/sherpa_asr_server_exp /models/zip-small/encoder-epoch-99-avg-1.int8.onnx \
   /models/zip-small/decoder-epoch-99-avg-1.int8.onnx /models/zip-small/joiner-epoch-99-avg-1.int8.onnx /models/zip-small/tokens.txt 4 greedy_search
-eval/profile/docker_run.sh transcribe moonshine -e MIRA_ASR_MODEL=moonshine_v2 -- /opt/mira/exp/sherpa_asr_server_exp \
+eval/profile/docker_run.sh transcribe moonshine -e MIRA_ASR_MODEL=moonshine_v2 -e MIRA_ASR_MALLOC_TRIM=0 -e MIRA_ASR_MMAP_THRESHOLD=0 -- /opt/mira/exp/sherpa_asr_server_exp \
   /models/moonshine-tiny/encoder_model.ort /models/moonshine-tiny/decoder_model_merged.ort - /models/moonshine-tiny/tokens.txt 4 greedy_search
 docker run --rm --platform linux/arm64 -v $PWD/eval:/eval mira-asr-eval python /eval/score_eval.py /eval/transcripts_<tag>.tsv   # ~3 min
 python3 -I eval/profile/wer.py eval/transcripts_<tag>.tsv
