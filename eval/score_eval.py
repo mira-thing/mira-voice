@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # score the eval set against the cascade resolver using the real device catalog index
 import csv
+import os
 import re
 import sys
 from collections import defaultdict
@@ -9,8 +10,10 @@ from pathlib import Path
 from piper_phonemize import phonemize_espeak
 
 HERE = Path(__file__).resolve().parent
-INDEX_JSON = HERE / "index" / "phonetic_index_device.json"
-MANIFEST = HERE / "manifest.csv"
+# EVAL_DATA_ROOT (set only by eval/profile) reads the stand-in index and manifest instead
+DATA = Path(os.environ.get("EVAL_DATA_ROOT") or HERE)
+INDEX_JSON = DATA / "index" / "phonetic_index_device.json"
+MANIFEST = DATA / "manifest.csv"
 
 ACCEPT = 0.42
 TRACK_ANCHORED_FLOOR = 0.60 
