@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# build a stand-in eval/index/phonetic_index_device.json from the public HF spotify-tracks dataset
+# build a stand-in phonetic_index_device.json under eval/standin/index/ from the public HF spotify-tracks dataset
+# refuses to overwrite; never touches the real eval/index/
 # usage: build_standin_index.py <dataset.csv> [n_tracks=3000]
 import csv
 import json
@@ -7,6 +8,9 @@ import random
 import sys
 import zlib
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from standin import ROOT, create  # noqa: E402
 
 src = sys.argv[1]
 n_tracks = int(sys.argv[2]) if len(sys.argv) > 2 else 3000
@@ -42,7 +46,7 @@ idx = {
     "albums": [{"name": n, "artist": a, "uri": u} for (n, a), u in albums.items()],
     "playlists": [{"name": g, "uri": f"spotify:playlist:{i:06d}"} for i, g in enumerate(genres)],
 }
-out = Path(__file__).resolve().parents[1] / "index" / "phonetic_index_device.json"
-out.parent.mkdir(exist_ok=True)
-json.dump({"index": idx}, open(out, "w"))
+out = ROOT / "index" / "phonetic_index_device.json"
+with create(out) as f:
+    json.dump({"index": idx}, f)
 print(f"{out}: {len(idx['tracks'])} tracks, {len(idx['artists'])} artists, {len(idx['albums'])} albums, {len(idx['playlists'])} playlists")

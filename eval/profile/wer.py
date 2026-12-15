@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-# word error rate of a transcripts_<tag>.tsv against the manifest's spoken text, overall and by condition
-# usage: wer.py transcripts_<tag>.tsv
+# word error rate of a standin/transcripts_<tag>.tsv against eval/standin/manifest.csv's spoken text, overall and by condition
+# usage: wer.py eval/standin/transcripts_<tag>.tsv
 import csv
 import re
 import sys
 from collections import defaultdict
 from pathlib import Path
 
-EVAL = Path(__file__).resolve().parents[1]
+EVAL = Path(__file__).resolve().parents[1] / "standin"
 
 
 def words(s):

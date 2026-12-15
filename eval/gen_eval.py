@@ -3,6 +3,7 @@
 # run with the Parler venv
 import csv
 import json
+import os
 import random
 import re
 import sys
@@ -12,7 +13,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-INDEX = HERE / "index" / "phonetic_index_device.json"
+# EVAL_DATA_ROOT (set only by eval/profile) redirects index, manifest, clips and raw_tts to a stand-in tree
+DATA = Path(os.environ.get("EVAL_DATA_ROOT") or HERE)
+INDEX = DATA / "index" / "phonetic_index_device.json"
 N_TRACKS, N_ARTISTS, N_PLAYLISTS, N_ALBUMS = 90, 24, 18, 18
 
 
@@ -200,11 +203,11 @@ def main():
 
     cols = ["accent", "cond", "idx", "clip", "intent", "stress", "spoken",
             "expected_1", "expected_2", "expected_uri", "name_set", "tts_voice", "tts_temp"]
-    with open(HERE / "manifest.csv", "w", newline="") as f:
+    with open(DATA / "manifest.csv", "w" if DATA == HERE else "x", newline="") as f:
         w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore"); w.writeheader()
         for r in rows:
             w.writerow(r)
-    print(f"PLAN: {len(rows)} clips (scale {scale}) -> manifest.csv")
+    print(f"PLAN: {len(rows)} clips (scale {scale}) -> {DATA / 'manifest.csv'}")
     from collections import Counter
     print("  by cond:", dict(Counter(r["cond"] for r in rows)))
     print("  by accent:", dict(Counter(r["accent"] for r in rows)))
@@ -227,7 +230,7 @@ def main():
 
     done = 0
     for i, r in enumerate(rows):
-        raw_p = HERE / r["_raw"]; clip_p = HERE / r["clip"]
+        raw_p = DATA / r["_raw"]; clip_p = DATA / r["clip"]
         clip_p.parent.mkdir(parents=True, exist_ok=True); raw_p.parent.mkdir(parents=True, exist_ok=True)
         if clip_p.exists():
             done += 1; continue
@@ -244,7 +247,7 @@ def main():
         done += 1
         if done % 25 == 0:
             print(f"  {done}/{len(rows)}", flush=True)
-    print(f"AUDIO DONE: {done}/{len(rows)} clips under {HERE}/clips/")
+    print(f"AUDIO DONE: {done}/{len(rows)} clips under {DATA}/clips/")
 
 
 if __name__ == "__main__":

@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-# macOS stand-in for gen_eval.py's Parler-TTS stage: say -> 16k wav at the manifest's raw_tts/ paths
-# usage: gen_audio_say.py   (run from anywhere, after `gen_eval.py <scale> --plan-only`)
+# macOS stand-in for gen_eval.py's Parler-TTS stage: say -> 16k wav at eval/standin/raw_tts/ (existing files are skipped, never overwritten)
+# usage: gen_audio_say.py   (after `EVAL_DATA_ROOT=eval/standin gen_eval.py <scale> --plan-only`)
 import csv
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
-EVAL = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from standin import ROOT  # noqa: E402
+
+EVAL = ROOT
 VOICES = {  # (accent, gender) -> macOS voice; no en_IN/en_AU female or latam-accented English voice exists
     ("us", "man"): "Fred", ("us", "woman"): "Samantha",
     ("gb", "man"): "Daniel", ("gb", "woman"): "Flo (English (UK))",

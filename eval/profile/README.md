@@ -80,11 +80,15 @@ cap is 5.1 s (`oww_wake --cmd-secs`), so this only matters if the cap is raised.
 
 ## Accuracy, and what was changed in the harness
 
-`gen_eval.py`, `score_eval.py` and `device_mic_sim.py` run unmodified. The real catalog (`eval/index/`, gitignored) and a
-CUDA box for Parler-TTS were not available, so:
-- `build_standin_index.py` builds `eval/index/phonetic_index_device.json` from the public HF `maharshipandya/spotify-tracks-dataset`
+`gen_eval.py` and `score_eval.py` run with their logic unchanged; they only take an `EVAL_DATA_ROOT` env (default: `eval/`) that
+moves the index, manifest, clips and raw TTS elsewhere. The real catalog (`eval/index/`, gitignored) and a CUDA box for
+Parler-TTS were not available, so everything the harness generates lives under `eval/standin/` (gitignored) and **never**
+under the real `eval/index/`, `eval/clips/`, `eval/manifest.csv` or `eval/transcripts_*.tsv`, which hold personal data.
+The stand-in writers (`build_standin_index.py`, `mic_sim_clips.py`, `transcribe_via_server.py`, `gen_eval.py` with
+`EVAL_DATA_ROOT` set) create files exclusively and fail rather than overwrite; delete `eval/standin/` to start over.
+- `build_standin_index.py` builds `eval/standin/index/phonetic_index_device.json` from the public HF `maharshipandya/spotify-tracks-dataset`
   (3000 tracks, English-leaning genres, still many Hindi/Spanish titles).
-- `gen_eval.py 1.0 --plan-only` writes the unchanged 596-clip manifest; `gen_audio_say.py` replaces the Parler stage with
+- `EVAL_DATA_ROOT=eval/standin gen_eval.py 1.0 --plan-only` writes the unchanged 596-clip manifest; `gen_audio_say.py` replaces the Parler stage with
   macOS `say` voices (no en-IN/en-AU male voices, so in/au genders are approximate; **latam is Spanish voices reading English,
   not an accent proxy**, hence the "excl. latam" column); `mic_sim_clips.py` is gen_eval's mic-sim half, unchanged logic.
 - `host_transcribe_zipformer.py` is transducer-only and defaults to `modified_beam_search` (the device runs greedy), so
@@ -121,6 +125,9 @@ docker run --rm --platform linux/arm64 -v $PWD/eval/profile:/prof:ro -v $S/bundl
   python /prof/ort_session_mem.py /z/sherpa-onnx-zipformer-gigaspeech-2023-12-12/encoder-epoch-30-avg-1.int8.onnx /ext
 # 5. accuracy
 curl -fsSL -o $S/dataset.csv https://huggingface.co/datasets/maharshipandya/spotify-tracks-dataset/resolve/main/dataset.csv
+#    everything lands in eval/standin/ (gitignored); the real eval/index, eval/clips, eval/manifest.csv are never written.
+#    Writers refuse to overwrite: remove eval/standin/ to redo a step.
+export EVAL_DATA_ROOT=$PWD/eval/standin
 python3 -I eval/profile/build_standin_index.py $S/dataset.csv 3000 && python3 -I eval/gen_eval.py 1.0 --plan-only
 python3 -I eval/profile/gen_audio_say.py     # macOS
 docker run --rm --platform linux/arm64 -v $PWD/eval:/eval mira-asr-eval python /eval/profile/mic_sim_clips.py
@@ -131,8 +138,9 @@ eval/profile/docker_run.sh transcribe zipsmall_greedy -e MIRA_ASR_MALLOC_TRIM=0 
   /models/zip-small/decoder-epoch-99-avg-1.int8.onnx /models/zip-small/joiner-epoch-99-avg-1.int8.onnx /models/zip-small/tokens.txt 4 greedy_search
 eval/profile/docker_run.sh transcribe moonshine -e MIRA_ASR_MODEL=moonshine_v2 -e MIRA_ASR_MALLOC_TRIM=0 -- /opt/mira/exp/sherpa_asr_server_exp \
   /models/moonshine-tiny/encoder_model.ort /models/moonshine-tiny/decoder_model_merged.ort - /models/moonshine-tiny/tokens.txt 4 greedy_search
-docker run --rm --platform linux/arm64 -v $PWD/eval:/eval mira-asr-eval python /eval/score_eval.py /eval/transcripts_<tag>.tsv   # ~3 min
-python3 -I eval/profile/wer.py eval/transcripts_<tag>.tsv
+docker run --rm --platform linux/arm64 -v $PWD/eval:/eval -e EVAL_DATA_ROOT=/eval/standin mira-asr-eval \
+  python /eval/score_eval.py /eval/standin/transcripts_<tag>.tsv   # ~3 min
+python3 -I eval/profile/wer.py eval/standin/transcripts_<tag>.tsv
 ```
 
 ## Daemon impact (`mira-daemon/daemon/voice_sherpa.go`)
