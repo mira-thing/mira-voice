@@ -9,31 +9,40 @@ Times are Apple-silicon timings (`--cpus=N`), not Cortex-A53: use them to compar
 | config | idle MB | load peak MB | peak MB, 4.5 s clip | peak MB, 10.7 s clip | load s | transcribe s (4.5 / 10.7 s clip) | local-accept (all / excl. latam) | WER |
 |---|---|---|---|---|---|---|---|---|
 | gigaspeech zipformer int8 (shipped binary) | 257 | 259 | 270 | 328 | 1.0 | 0.06 / 0.10 | 40% / 48% | 63.8% |
-| same + `MIRA_ASR_MALLOC_TRIM=1 MIRA_ASR_MMAP_THRESHOLD=65536` (T-238, exp build) | **142** | 235 | 177 | 213 | 1.0 | 0.06 / 0.10 | same (decode path unchanged) | same |
+| same + `MIRA_ASR_MALLOC_TRIM=1 MIRA_ASR_MMAP_THRESHOLD=65536` (T-238, exp build, not shipped) | **142** | 235 | 177 | 213 | 1.0 | 0.07 / 0.13 (~30% slower on the long clip) | same (decode path unchanged) | same |
 | zipformer-small-en (LibriSpeech, enc int8 26 MB) | 129 | 131 | 148 | 184 | 0.5 | 0.05 / 0.08 | 19% / 23% | 83.6% |
 | same + trim + mmap threshold | **83** | 124 | 110 | 139 | 0.5 | 0.05 / 0.09 | same | same |
 | moonshine-tiny-en v2 quantized (.ort, enc 13 MB + dec 30 MB) | 122 | 150 | 123 | 151 (clip fails, see below) | 0.25 | 0.06 / 0.05 (empty result) | 28% / 33% | 83.3% |
 | same + trim + mmap threshold | **84** | 131 | 91 | 106 (clip fails) | 0.27 | 0.07 / 0.07 (empty result) | same | same |
 
+The "+ trim + mmap threshold" rows above are T-238 exp-build measurements with the threshold; the shipped sidecar runs trim only
+(next section), and the small-model and moonshine rows were not re-measured without the threshold.
+
 ### Default since T-242
 
-`malloc_trim(0)` after model load and after each decoded transcript, and `mallopt(M_MMAP_THRESHOLD, 65536)` before the
-recognizer is created, are compiled into `sherpa_asr_server`. It reads no environment variables, so the shipped sidecar
-behaves the same whatever starts it. The `MIRA_ASR_*` knobs exist only in the experiment build (`-DMIRA_ASR_EXP`, set by
+`malloc_trim(0)` after model load and after each decoded transcript is compiled into `sherpa_asr_server`. It reads no
+environment variables, so the shipped sidecar behaves the same whatever starts it. There is no `mallopt(M_MMAP_THRESHOLD)`:
+with it the 10.7 s clip peaks 26 MB lower (213 vs 239 MB) but transcribes ~30% slower (0.13 s vs 0.10 s), because every
+activation over 64 KiB becomes a fresh `mmap` and zero-fill on each decode, which would cost more on a Cortex-A53. Trim alone
+gives the whole idle drop. The `MIRA_ASR_*` knobs exist only in the experiment build (`-DMIRA_ASR_EXP`, set by
 `build_exp_server.sh` alone), which also writes `trim=` and `mmap_threshold=` on its stderr "loading" line:
 
 - `sherpa_asr_server_default`: the production configuration, no `-D`.
-- `sherpa_asr_server_exp`: with no env it equals the default. For an untuned row pass
-  `-e MIRA_ASR_MALLOC_TRIM=0 -e MIRA_ASR_MMAP_THRESHOLD=0` (`UNTUNED` in `run_matrix.sh`); `0` for the threshold means no `mallopt`.
-  Moonshine needs the exp build with `-e MIRA_ASR_MODEL=moonshine_v2`.
+- `sherpa_asr_server_exp`: with no env it equals the default (trim, no threshold). For an untuned row pass
+  `-e MIRA_ASR_MALLOC_TRIM=0`; for the threshold row add `-e MIRA_ASR_MMAP_THRESHOLD=65536` (`UNTUNED`/`TUNE` in `run_matrix.sh`);
+  `0` or unset for the threshold means no `mallopt`. Moonshine needs the exp build with `-e MIRA_ASR_MODEL=moonshine_v2`.
 
 | config | idle MB | load peak MB | peak MB, 4.5 s clip | peak MB, 10.7 s clip | load s | transcribe s (4.5 / 10.7 s clip) |
 |---|---|---|---|---|---|---|
-| `giga_shipped_t4`: bundle `bin/sherpa_asr_server` (untrimmed) | 259 | 261 | 272 | 330 | 1.05 | 0.06 / 0.10 |
-| `giga_default_t4`: `sherpa_asr_server_default` | **143** | 235 | 177 | 213 | 0.96 | 0.07 / 0.13 |
+| `giga_shipped_t4`: bundle `bin/sherpa_asr_server` (untrimmed) | 258 | 260 | 271 | 328 | 0.95 | 0.06 / 0.11 |
+| `giga_default_t4`: `sherpa_asr_server_default` (trim only) | **144** | 260 | 192 | 238 | 0.91 | 0.07 / 0.11 |
+| `giga_tuned_t4` (opt-in, exp build: trim + `MIRA_ASR_MMAP_THRESHOLD=65536`) | 143 | 235 | 177 | 213 | 0.96 | 0.07 / 0.13 |
 
-Transcripts of both clips, first and repeat pass, are byte-identical between the two binaries. Same container, 4 cpus,
-`EnableCpuMemArena=0`. Peaks after a repeat pass were 175 / 218 MB (default) and 300 / 338 MB (shipped).
+Transcripts of both clips, first and repeat pass, are byte-identical between the shipped and default binaries. Same
+container, 4 cpus, `EnableCpuMemArena=0`; two runs of each row, values are the mean (idle and peak within 3 MB, transcribe
+within 0.01 s; the threshold row's 0.13 s on the long clip held in both). Trim costs no decode time (long-clip transcribe
+matches the shipped build); the threshold buys 25 MB of peak at ~30% decode time.
+Peaks after a repeat pass were 184 / 234 MB (default) and 299 / 336 MB (shipped).
 
 "Idle" is VmRSS two seconds after READY. "Peak" is VmHWM reset (`/proc/PID/clear_refs`=5) just before the transcribe.
 Swap was 0 everywhere. Raw rows, all thread counts: `run_matrix.sh` output.
@@ -41,7 +50,7 @@ Swap was 0 everywhere. Raw rows, all thread counts: `run_matrix.sh` output.
 Other giga rows (4 threads): arena ON 259 idle, and 370 after four transcribes (the ort.conf already disables it, so
 this is what the shipped file saves); `EnableMemPattern=0` 257 (no effect); `modified_beam_search` 259 (no effect);
 `GLIBC_TUNABLES=glibc.malloc.mmap_threshold=65536` on the unmodified binary 170 idle / 235 peak 10.7 s;
-trim only 144 idle / 259 load peak / 239 peak 10.7 s; trim + mmap threshold + arena ON 143 idle, then 274 after four transcribes.
+trim only 144 idle / 259 load peak / 239 peak 10.7 s (this is now the default build); trim + mmap threshold + arena ON 143 idle, then 274 after four transcribes.
 
 Threads 1/2/4: idle and peak differ by under 3 MB on every model. Giga transcribe of the 10.7 s clip is 0.20 / 0.13 / 0.10 s
 at 1 / 2 / 4 threads. num_threads is not a memory lever.
@@ -51,14 +60,15 @@ at 1 / 2 / 4 threads. num_threads is not a memory lever.
 1. Idle RSS of the shipped giga build is 257 MB, all but ~15 MB of libs in one `[heap]` (brk) mapping (`smaps_summary.sh`).
    About 115 MB of it is freed load-time memory (protobuf parse buffer, the 70 MB file read) that glibc keeps resident:
    inferred, not traced: glibc's dynamic mmap threshold rises past a freed block, so later big allocations land in brk.
-   `malloc_trim(0)` after load, or a fixed `M_MMAP_THRESHOLD`, returns it. 257 -> 142 MB idle, no model change.
+   `malloc_trim(0)` after load, or a fixed `M_MMAP_THRESHOLD`, returns it. 257 -> 144 MB idle, no model change; the shipped
+   sidecar uses trim only (the threshold is slower, see "Default since T-242").
 2. The ~126 MB left is live anonymous memory plus ~16 MB of mapped library pages. A pip-ORT experiment on the encoder alone
    (`ort_session_mem.py`, onnxruntime 1.32 in Python, so indicative only; interpreter + ORT baseline of 22 MB anon removed):
    session from bytes ~173 MB anon after trim, from a path ~105 MB, weights as external data (ORT mmaps them) ~102 MB,
    external data + `session.disable_prepacking=1` ~41 MB anon, with the weights as clean file-backed pages. So ORT holds
    roughly weights x1 for the tensors plus a prepacked copy; the prepacked copy is the largest removable part.
    Untested: inference speed without prepacking, and whether it works through sherpa (see below).
-3. Activations scale with clip length: with the trimmed idle of 142 MB, peak is +35 MB for 4.5 s and +71 MB for 10.7 s
+3. Activations scale with clip length: with the trimmed idle of ~143 MB, peak is +35 MB for 4.5 s and +71 MB for 10.7 s
    (giga), independent of thread count. With the arena off they are freed after each transcribe, but without trim ~12 MB stays resident in the heap.
 4. Weights copy vs per-thread buffers: per-thread cost is not measurable (threads 1/2/4 identical).
 
@@ -117,9 +127,9 @@ docker run --rm --platform linux/arm64 -v $PWD/eval:/eval mira-asr-eval python /
 export BUNDLE=$S/bundle MODELS=$S/models BUILD=$S/build; Z=/usr/share/mira/voice/zipformer/sherpa-onnx-zipformer-gigaspeech-2023-12-12
 eval/profile/docker_run.sh transcribe giga_greedy -- /opt/mira/bin/sherpa_asr_server $Z/encoder-epoch-30-avg-1.int8.onnx \
   $Z/decoder-epoch-30-avg-1.int8.onnx $Z/joiner-epoch-30-avg-1.int8.onnx $Z/tokens.txt 4 greedy_search
-eval/profile/docker_run.sh transcribe zipsmall_greedy -e MIRA_ASR_MALLOC_TRIM=0 -e MIRA_ASR_MMAP_THRESHOLD=0 -- /opt/mira/exp/sherpa_asr_server_exp /models/zip-small/encoder-epoch-99-avg-1.int8.onnx \
+eval/profile/docker_run.sh transcribe zipsmall_greedy -e MIRA_ASR_MALLOC_TRIM=0 -- /opt/mira/exp/sherpa_asr_server_exp /models/zip-small/encoder-epoch-99-avg-1.int8.onnx \
   /models/zip-small/decoder-epoch-99-avg-1.int8.onnx /models/zip-small/joiner-epoch-99-avg-1.int8.onnx /models/zip-small/tokens.txt 4 greedy_search
-eval/profile/docker_run.sh transcribe moonshine -e MIRA_ASR_MODEL=moonshine_v2 -e MIRA_ASR_MALLOC_TRIM=0 -e MIRA_ASR_MMAP_THRESHOLD=0 -- /opt/mira/exp/sherpa_asr_server_exp \
+eval/profile/docker_run.sh transcribe moonshine -e MIRA_ASR_MODEL=moonshine_v2 -e MIRA_ASR_MALLOC_TRIM=0 -- /opt/mira/exp/sherpa_asr_server_exp \
   /models/moonshine-tiny/encoder_model.ort /models/moonshine-tiny/decoder_model_merged.ort - /models/moonshine-tiny/tokens.txt 4 greedy_search
 docker run --rm --platform linux/arm64 -v $PWD/eval:/eval mira-asr-eval python /eval/score_eval.py /eval/transcripts_<tag>.tsv   # ~3 min
 python3 -I eval/profile/wer.py eval/transcripts_<tag>.tsv
@@ -127,7 +137,7 @@ python3 -I eval/profile/wer.py eval/transcripts_<tag>.tsv
 
 ## Daemon impact (`mira-daemon/daemon/voice_sherpa.go`)
 
-- Trim / mmap threshold: none, compiled into `sherpa_asr_server` (T-242); the sidecar needs rebuilding and re-uploading to the bundle.
+- Trim: none, compiled into `sherpa_asr_server` (T-242); the sidecar needs rebuilding and re-uploading to the bundle.
 - zipformer-small: none. The daemon globs `encoder*int8.onnx`, `decoder*int8.onnx`, `joiner*int8.onnx`, `tokens.txt` in the
   model dir, and the small model uses those names; only the model dir and the HF bundle change.
 - Moonshine: yes. Different files (`encoder_model.ort`, `decoder_model_merged.ort`, no joiner), different argv, and

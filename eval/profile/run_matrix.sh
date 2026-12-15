@@ -11,7 +11,7 @@ S="/models/zip-small/encoder-epoch-99-avg-1.int8.onnx /models/zip-small/decoder-
 M="/models/moonshine-tiny/encoder_model.ort /models/moonshine-tiny/decoder_model_merged.ort - /models/moonshine-tiny/tokens.txt"
 ARENA_OFF='EnableCpuMemArena=0\n'
 TUNE=(-e MIRA_ASR_MALLOC_TRIM=1 -e MIRA_ASR_MMAP_THRESHOLD=65536)
-UNTUNED=(-e MIRA_ASR_MALLOC_TRIM=0 -e MIRA_ASR_MMAP_THRESHOLD=0)   # the exp build defaults to tuned
+UNTUNED=(-e MIRA_ASR_MALLOC_TRIM=0 -e MIRA_ASR_MMAP_THRESHOLD=0)   # the exp build defaults to trim only, like production
 MS=(-e MIRA_ASR_MODEL=moonshine_v2)
 # row_ <label> <cpus> <ort.conf> [-e VAR=val ...] -- <server> <model files> <threads> <method>
 row_() { local label=$1; shift; "$HERE/docker_run.sh" profile "$1" "$label" "${@:2}" >> "$OUT" || true; }
